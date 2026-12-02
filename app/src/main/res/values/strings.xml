@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">轻跳 · 技术展示版</string>
+    <string name="accessibility_service_description">仅在设定的检测窗口内查找“跳过”等文字；不联网，不上传屏幕内容。</string>
+</resources>

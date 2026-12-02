@@ -1,0 +1,54 @@
+轻跳技术展示版 · Source-Available Noncommercial License 1.0
+Qingtiao Public Edition — Source-Available Noncommercial License 1.0
+
+Copyright (c) 2026 轻跳项目作者. All rights reserved.
+
+This is a source-available license, not an OSI-approved open-source license.
+
+1. Permission
+
+Subject to this license, you may:
+- view, clone, fork, and study the source code;
+- build and run the software for personal, educational, or noncommercial evaluation;
+- modify the source code for personal, educational, or noncommercial purposes;
+- share unmodified source code with a copy of this license and all notices;
+- share a modified build without charge, provided the modified build:
+  - uses a different product name, icon, and application ID;
+  - clearly states that it is an unofficial modified version;
+  - does not use the "轻跳" name, logo, or other project branding as its own;
+  - includes this license and all applicable notices.
+
+2. Prohibited use
+
+You may not, without prior written permission from the copyright holder:
+- sell, rent, sublicense, or otherwise commercially exploit the software;
+- distribute the software or a modified build for payment, subscription, donation-gated access, in-app purchase, or any other consideration;
+- operate the software as part of a commercial product or paid service;
+- add or present a payment QR code, collection account, merchant account, or paid membership flow as an official part of this project;
+- claim that a modified build is official, authorized, certified, or maintained by the original project;
+- use the project name, logo, domain-like identifiers, or other branding in a way that suggests endorsement or affiliation;
+- remove or obscure this license, copyright notice, or the unofficial-version warning.
+
+3. No trademark or endorsement license
+
+This license does not grant any rights to the project name, logo, trade dress, or other trademarks. See TRADEMARK.md.
+
+4. No warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. THE AUTHOR IS NOT LIABLE FOR ANY CLAIM, DAMAGE, LOSS, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+5. User responsibility
+
+You are responsible for:
+- complying with applicable laws and regulations;
+- complying with the terms and policies of third-party applications;
+- obtaining any consent or permission required for accessibility automation;
+- reviewing the source code and deciding whether it is safe to install or run.
+
+6. Termination
+
+Any violation of this license terminates the permissions granted here. On termination, you must stop using and distributing the software and delete copies within your control, except where retention is required by law.
+
+7. Contact
+
+For commercial licensing, trademark permission, or other authorization, contact the repository owner before using the software for that purpose.

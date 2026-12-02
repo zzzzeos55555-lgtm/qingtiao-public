@@ -1,0 +1,22 @@
+<resources>
+    <style name="Theme.Qingtiao" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/qingtiao_background</item>
+    </style>
+    <style name="Animation.Qingtiao.None" parent="">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
+        <item name="android:windowEnterAnimation">@null</item>
+        <item name="android:windowExitAnimation">@null</item>
+    </style>
+
+    <style name="Theme.Qingtiao.NoAnimation" parent="Theme.Qingtiao">
+        <item name="android:windowBackground">@color/qingtiao_splash</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Qingtiao.None</item>
+    </style>
+</resources>
