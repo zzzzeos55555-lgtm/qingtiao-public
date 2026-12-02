@@ -12,8 +12,8 @@ android {
         applicationId = "com.qingtiao.showcase"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3-public"
+        versionCode = 5
+        versionName = "0.1.4-public"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -64,4 +64,3 @@ dependencies {
     androidTestImplementation("androidx.room:room-testing:2.8.4")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
-

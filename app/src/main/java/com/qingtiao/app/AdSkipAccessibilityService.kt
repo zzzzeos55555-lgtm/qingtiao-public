@@ -1051,6 +1051,15 @@ class AdSkipAccessibilityService : AccessibilityService() {
         handler.postDelayed({
             val current = currentSession?.takeIf { it.token == session.token } ?: return@postDelayed
             if (current.consumed || current.scanExpired) return@postDelayed
+            if (attempt >= MAX_CLICK_ATTEMPTS) {
+                trace(current, "rapid recognition limit reached after click=$attempt keyword=${proof.keyword}")
+                recordSkip(
+                    token = current.token,
+                    keyword = proof.keyword,
+                    source = "${proof.source}:max-clicks:$attempt",
+                )
+                return@postDelayed
+            }
             verifyClickResult(current, proof, attempt)
         }, CLICK_VERIFY_DELAY_MS)
     }
@@ -1067,7 +1076,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
             expectedY = proof.y,
         )
         if (remainingBounds == null) {
-            trace(session, "click verified attempt=$attempt keyword=${proof.keyword} no longer visible")
+            trace(session, "rapid recognition=${attempt + 1} no keyword; ending after click=$attempt")
             recordSkip(
                 token = session.token,
                 keyword = proof.keyword,
@@ -1083,7 +1092,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         if (attempt < MAX_CLICK_ATTEMPTS) {
             trace(
                 session,
-                "click still visible after attempt=$attempt; retrying at " +
+                "rapid recognition=${attempt + 1} keyword visible; clicking again at " +
                     "(${retryProof.x},${retryProof.y})",
             )
             performVerificationRetry(session, retryProof, attempt + 1)
@@ -1139,7 +1148,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         session.clickClaimed = false
         session.clickAttempts += 1
         session.clickClaimed = true
-        trace(session, "retry tap attempt=$attempt keyword=${proof.keyword}")
+        trace(session, "rapid click attempt=$attempt keyword=${proof.keyword}")
         logSessionState(session, "retry-tap-claimed")
         tapRepeatedly(
             x = proof.x,
@@ -1501,15 +1510,15 @@ class AdSkipAccessibilityService : AccessibilityService() {
         // 防止极端设备无限堆任务；正常情况由 2–5 秒时间窗口先结束。
         private const val MAX_FRAME_POLLS = 30
         private const val OCR_DIAGNOSTIC_INTERVAL_MS = 750L
-        // 单次点击手势只执行一次；整体最多允许首次点击 + 一次验证后的补点
+        // 最多进行 3 次快速识别；每次仍有关键词就点击一次，无关键词立即结束
         private const val TAP_REPEAT_COUNT = 1
         private const val TAP_REPEAT_INTERVAL_MS = 80L
         private const val TAP_DURATION_MS = 100L
         private const val CLICK_CANDIDATE_SETTLE_MS = 200L
         private const val CLICK_CANDIDATE_MAX_DISTANCE_PX = 40f
-        private const val CLICK_VERIFY_DELAY_MS = 450L
+        private const val CLICK_VERIFY_DELAY_MS = 200L
         private const val CLICK_VERIFY_MAX_DISTANCE_PX = 100f
-        private const val MAX_CLICK_ATTEMPTS = 2
+        private const val MAX_CLICK_ATTEMPTS = 3
         private const val TAP_DISPATCH_ATTEMPTS = 2
         private const val TAP_RETRY_SCAN_DELAY_MS = 120L
 
@@ -1542,4 +1551,3 @@ class AdSkipAccessibilityService : AccessibilityService() {
         )
     }
 }
-
