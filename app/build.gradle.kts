@@ -12,8 +12,8 @@ android {
         applicationId = "com.qingtiao.showcase"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1-public"
+        versionCode = 3
+        versionName = "0.1.2-public"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

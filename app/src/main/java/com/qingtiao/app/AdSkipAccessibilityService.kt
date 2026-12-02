@@ -31,6 +31,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.qingtiao.app.core.state.ClickCandidateGate
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.math.min
@@ -468,6 +469,22 @@ class AdSkipAccessibilityService : AccessibilityService() {
             } ?: "match=none"
             trace(session, "L1 result $matchDetails roots=${roots.size} ${session.stateSummary()}")
             val found = match ?: return
+            val foundBounds = Rect()
+            found.node.getBoundsInScreen(foundBounds)
+            val stable = session.clickCandidateGate.onDetected(
+                keyword = found.keyword,
+                x = foundBounds.exactCenterX(),
+                y = foundBounds.exactCenterY(),
+                now = SystemClock.uptimeMillis(),
+            )
+            if (!stable) {
+                trace(
+                    session,
+                    "L1 candidate stabilizing keyword=${found.keyword} " +
+                        "at=(${foundBounds.exactCenterX()},${foundBounds.exactCenterY()})",
+                )
+                return
+            }
             if (!transitionTo(session, SessionPhase.CANDIDATE_FOUND, "candidate-found:l1:${found.keyword}")) return
             trace(session, "L1 candidate found keyword=${found.keyword} ${session.stateSummary()}")
             // 点击前再确认一次：扫描过程中用户可能刚好停用了这个词，
@@ -927,6 +944,18 @@ class AdSkipAccessibilityService : AccessibilityService() {
                 "text=${text.text.replace('\n', ' ').take(80)} ${session.stateSummary()}",
         )
         if (match != null) {
+            val stable = session.clickCandidateGate.onDetected(
+                keyword = match.keyword,
+                x = match.sourceX,
+                y = match.sourceY,
+                now = SystemClock.uptimeMillis(),
+            )
+            if (!stable) {
+                trace(session, "ocr candidate stabilizing keyword=${match.keyword} at=(${match.sourceX},${match.sourceY})")
+                session.ocrInFlight = false
+                publishSessionDebug(session, "ocr-candidate-waiting")
+                return
+            }
             if (!transitionTo(session, SessionPhase.CANDIDATE_FOUND, "candidate-found:ocr:${match.keyword}")) return
             Log.i(
                 TAG,
@@ -1241,6 +1270,10 @@ class AdSkipAccessibilityService : AccessibilityService() {
         var lastL1At = 0L
         var lastOcrAt = 0L
         var lastDiagnosticAt = 0L
+        val clickCandidateGate = ClickCandidateGate(
+            settleMs = CLICK_CANDIDATE_SETTLE_MS,
+            maxDistancePx = CLICK_CANDIDATE_MAX_DISTANCE_PX,
+        )
 
         /** 本次启动的关键步骤记录，用于事后诊断 */
         val trace = StringBuilder()
@@ -1313,6 +1346,8 @@ class AdSkipAccessibilityService : AccessibilityService() {
         private const val TAP_REPEAT_COUNT = 1
         private const val TAP_REPEAT_INTERVAL_MS = 80L
         private const val TAP_DURATION_MS = 100L
+        private const val CLICK_CANDIDATE_SETTLE_MS = 200L
+        private const val CLICK_CANDIDATE_MAX_DISTANCE_PX = 40f
         private const val TAP_DISPATCH_ATTEMPTS = 2
         private const val TAP_RETRY_SCAN_DELAY_MS = 120L
 
@@ -1345,10 +1380,4 @@ class AdSkipAccessibilityService : AccessibilityService() {
         )
     }
 }
-
-
-
-
-
-
 
