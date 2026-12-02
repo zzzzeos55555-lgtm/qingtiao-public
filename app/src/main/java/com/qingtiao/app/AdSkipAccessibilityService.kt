@@ -495,6 +495,12 @@ class AdSkipAccessibilityService : AccessibilityService() {
                 Log.i(TAG, "Keyword disabled before tap: ${found.keyword}")
                 return
             }
+            val proof = ClickTargetProof(
+                keyword = found.keyword,
+                x = foundBounds.exactCenterX(),
+                y = foundBounds.exactCenterY(),
+                source = "L1-accessibility:$source",
+            )
             if (!claimClick(token)) {
                 if (session.phase == SessionPhase.CANDIDATE_FOUND && !session.consumed && !session.scanExpired) {
                     transitionTo(session, SessionPhase.SCANNING, "click-rejected:l1")
@@ -504,7 +510,11 @@ class AdSkipAccessibilityService : AccessibilityService() {
             val clickStarted = clickNodeOrTap(found.node) {
                 val elapsed = SystemClock.uptimeMillis() - startedAt
                 Log.i(TAG, "L1 matched keyword=${found.keyword} package=$packageName in ${elapsed}ms source=$source")
-                recordSkip(token, found.keyword, "L1-accessibility:$source:${elapsed}ms")
+                scheduleClickVerification(
+                    session = session,
+                    proof = proof.copy(source = "L1-accessibility:$source:${elapsed}ms"),
+                    attempt = session.clickAttempts,
+                )
             }
             if (!clickStarted) {
                 session.clickClaimed = false
@@ -1008,13 +1018,21 @@ class AdSkipAccessibilityService : AccessibilityService() {
             "OCR tap center=($x,$y) frame=${frame.sourceWidth}x${frame.sourceHeight} " +
                 "text=${match.lineText} y=${(match.relY * 100).toInt()}% repeat=$TAP_REPEAT_COUNT",
         )
-        // 需求：命中关键词只成功点击一次，点击完成后立即结束本次检测。
-        // 但系统拒绝或取消手势时不能假装成功，否则界面会留下广告但会话已经结束。
+        val proof = ClickTargetProof(
+            keyword = match.keyword,
+            x = x,
+            y = y,
+            source = "L2-ocr:$ocrMs:$reason",
+        )
         tapRepeatedly(
             x = x,
             y = y,
             onFinished = {
-                recordSkip(session.token, match.keyword, "L2-ocr:$ocrMs:$reason")
+                scheduleClickVerification(
+                    session = session,
+                    proof = proof,
+                    attempt = session.clickAttempts,
+                )
             },
             onFailed = { failure ->
                 recoverUnconfirmedOcrTap(session, failure)
@@ -1022,6 +1040,138 @@ class AdSkipAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun scheduleClickVerification(
+        session: AppSession,
+        proof: ClickTargetProof,
+        attempt: Int,
+    ) {
+        if (session.consumed || session.scanExpired) return
+        trace(session, "click attempt=$attempt dispatched; verification scheduled")
+        publishSessionDebug(session, "click-verification-scheduled:$attempt")
+        handler.postDelayed({
+            val current = currentSession?.takeIf { it.token == session.token } ?: return@postDelayed
+            if (current.consumed || current.scanExpired) return@postDelayed
+            verifyClickResult(current, proof, attempt)
+        }, CLICK_VERIFY_DELAY_MS)
+    }
+
+    private fun verifyClickResult(
+        session: AppSession,
+        proof: ClickTargetProof,
+        attempt: Int,
+    ) {
+        val remainingBounds = findVisibleCandidateBounds(
+            packageName = session.packageName,
+            keyword = proof.keyword,
+            expectedX = proof.x,
+            expectedY = proof.y,
+        )
+        if (remainingBounds == null) {
+            trace(session, "click verified attempt=$attempt keyword=${proof.keyword} no longer visible")
+            recordSkip(
+                token = session.token,
+                keyword = proof.keyword,
+                source = "${proof.source}:verified:$attempt",
+            )
+            return
+        }
+
+        val retryProof = proof.copy(
+            x = remainingBounds.exactCenterX(),
+            y = remainingBounds.exactCenterY(),
+        )
+        if (attempt < MAX_CLICK_ATTEMPTS) {
+            trace(
+                session,
+                "click still visible after attempt=$attempt; retrying at " +
+                    "(${retryProof.x},${retryProof.y})",
+            )
+            performVerificationRetry(session, retryProof, attempt + 1)
+        } else {
+            finishUnconfirmedClick(session, proof.keyword, attempt)
+        }
+    }
+
+    private fun findVisibleCandidateBounds(
+        packageName: String,
+        keyword: String,
+        expectedX: Float,
+        expectedY: Float,
+    ): Rect? {
+        val matcher = KeywordMatcher(
+            keywords = listOf(keyword),
+            defaultKeywords = listOf(keyword),
+            ignoreCase = true,
+        )
+        val roots = matchingRoots(packageName)
+        return try {
+            val match = roots.firstNotNullOfOrNull { root -> findMatchingNode(root, matcher) } ?: return null
+            val bounds = Rect()
+            match.node.getBoundsInScreen(bounds)
+            if (bounds.isEmpty) return null
+            val distanceX = kotlin.math.abs(bounds.exactCenterX() - expectedX)
+            val distanceY = kotlin.math.abs(bounds.exactCenterY() - expectedY)
+            bounds.takeIf { distanceX <= CLICK_VERIFY_MAX_DISTANCE_PX && distanceY <= CLICK_VERIFY_MAX_DISTANCE_PX }
+        } finally {
+            recycleRoots(roots)
+        }
+    }
+
+    private fun performVerificationRetry(
+        session: AppSession,
+        proof: ClickTargetProof,
+        attempt: Int,
+    ) {
+        if (session.consumed || session.scanExpired || !session.foreground) return
+        if (repository.isAppWhitelisted(session.packageName)) return
+        if (!withinSessionScanWindow(session)) {
+            trace(session, "retry unavailable: scan window elapsed attempt=$attempt")
+            finishUnconfirmedClick(session, proof.keyword, attempt - 1)
+            return
+        }
+        val activePackage = rootInActiveWindow?.packageName?.toString()
+        if (!activePackage.isNullOrBlank() && activePackage != session.packageName) {
+            trace(session, "retry unavailable: foreground=$activePackage attempt=$attempt")
+            finishUnconfirmedClick(session, proof.keyword, attempt - 1)
+            return
+        }
+
+        session.clickClaimed = false
+        session.clickAttempts += 1
+        session.clickClaimed = true
+        trace(session, "retry tap attempt=$attempt keyword=${proof.keyword}")
+        logSessionState(session, "retry-tap-claimed")
+        tapRepeatedly(
+            x = proof.x,
+            y = proof.y,
+            onFinished = {
+                scheduleClickVerification(session, proof, attempt)
+            },
+            onFailed = { failure ->
+                trace(session, "retry tap failed attempt=$attempt reason=$failure")
+                finishUnconfirmedClick(session, proof.keyword, attempt)
+            },
+        )
+    }
+
+    private fun finishUnconfirmedClick(
+        session: AppSession,
+        keyword: String,
+        attempts: Int,
+    ) {
+        if (session.consumed) return
+        transitionTo(session, SessionPhase.CLICKED, "skip-unconfirmed")
+        session.consumed = true
+        session.foreground = false
+        session.clickClaimed = true
+        scanGeneration += 1
+        handler.removeCallbacksAndMessages(null)
+        tapHandler.removeCallbacksAndMessages(null)
+        trace(session, "skip still visible after $attempts attempt(s) keyword=$keyword")
+        persistTrace(session, "skip remained after $attempts attempt(s)")
+        publishSessionDebug(session, "click-unconfirmed:$attempts")
+        Log.w(TAG, "Skip remained after $attempts attempt(s) keyword=$keyword package=${session.packageName}")
+    }
     private fun recoverUnconfirmedOcrTap(session: AppSession, reason: String) {
         val active = activeSession(session.token) ?: return
         if (active.consumed || active.scanExpired) return
@@ -1113,6 +1263,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         }
         if (!transitionTo(session, SessionPhase.CLICKING, "click-safety-passed")) return false
         session.clickClaimed = true
+        session.clickAttempts += 1
         logSessionState(session, "tap-claimed")
         return true
     }
@@ -1234,6 +1385,13 @@ class AdSkipAccessibilityService : AccessibilityService() {
         val matchedFrom: String,
     )
 
+    private data class ClickTargetProof(
+        val keyword: String,
+        val x: Float,
+        val y: Float,
+        val source: String,
+    )
+
     private data class OcrMatch(
         val keyword: String,
         val sourceX: Float,
@@ -1270,6 +1428,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         var lastL1At = 0L
         var lastOcrAt = 0L
         var lastDiagnosticAt = 0L
+        var clickAttempts = 0
         val clickCandidateGate = ClickCandidateGate(
             settleMs = CLICK_CANDIDATE_SETTLE_MS,
             maxDistancePx = CLICK_CANDIDATE_MAX_DISTANCE_PX,
@@ -1281,7 +1440,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         /** 渐进式状态机迁移期，同时输出新 phase 和旧布尔状态。 */
         fun stateSummary(): String =
             "phase=$phase fg=$foreground scanExpired=$scanExpired consumed=$consumed " +
-                "clickClaimed=$clickClaimed ocrInFlight=$ocrInFlight " +
+                "clickClaimed=$clickClaimed clickAttempts=$clickAttempts ocrInFlight=$ocrInFlight " +
                 "screenshotInFlight=$screenshotRequestInFlight"
     }
 
@@ -1342,12 +1501,15 @@ class AdSkipAccessibilityService : AccessibilityService() {
         // 防止极端设备无限堆任务；正常情况由 2–5 秒时间窗口先结束。
         private const val MAX_FRAME_POLLS = 30
         private const val OCR_DIAGNOSTIC_INTERVAL_MS = 750L
-        // 识别到文字后只点击一次
+        // 单次点击手势只执行一次；整体最多允许首次点击 + 一次验证后的补点
         private const val TAP_REPEAT_COUNT = 1
         private const val TAP_REPEAT_INTERVAL_MS = 80L
         private const val TAP_DURATION_MS = 100L
         private const val CLICK_CANDIDATE_SETTLE_MS = 200L
         private const val CLICK_CANDIDATE_MAX_DISTANCE_PX = 40f
+        private const val CLICK_VERIFY_DELAY_MS = 450L
+        private const val CLICK_VERIFY_MAX_DISTANCE_PX = 100f
+        private const val MAX_CLICK_ATTEMPTS = 2
         private const val TAP_DISPATCH_ATTEMPTS = 2
         private const val TAP_RETRY_SCAN_DELAY_MS = 120L
 
