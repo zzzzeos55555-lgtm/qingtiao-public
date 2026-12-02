@@ -31,7 +31,6 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-import com.qingtiao.app.core.state.ClickCandidateGate
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.math.min
@@ -471,20 +470,6 @@ class AdSkipAccessibilityService : AccessibilityService() {
             val found = match ?: return
             val foundBounds = Rect()
             found.node.getBoundsInScreen(foundBounds)
-            val stable = session.clickCandidateGate.onDetected(
-                keyword = found.keyword,
-                x = foundBounds.exactCenterX(),
-                y = foundBounds.exactCenterY(),
-                now = SystemClock.uptimeMillis(),
-            )
-            if (!stable) {
-                trace(
-                    session,
-                    "L1 candidate stabilizing keyword=${found.keyword} " +
-                        "at=(${foundBounds.exactCenterX()},${foundBounds.exactCenterY()})",
-                )
-                return
-            }
             if (!transitionTo(session, SessionPhase.CANDIDATE_FOUND, "candidate-found:l1:${found.keyword}")) return
             trace(session, "L1 candidate found keyword=${found.keyword} ${session.stateSummary()}")
             // 点击前再确认一次：扫描过程中用户可能刚好停用了这个词，
@@ -954,18 +939,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
                 "text=${text.text.replace('\n', ' ').take(80)} ${session.stateSummary()}",
         )
         if (match != null) {
-            val stable = session.clickCandidateGate.onDetected(
-                keyword = match.keyword,
-                x = match.sourceX,
-                y = match.sourceY,
-                now = SystemClock.uptimeMillis(),
-            )
-            if (!stable) {
-                trace(session, "ocr candidate stabilizing keyword=${match.keyword} at=(${match.sourceX},${match.sourceY})")
-                session.ocrInFlight = false
-                publishSessionDebug(session, "ocr-candidate-waiting")
-                return
-            }
+
             if (!transitionTo(session, SessionPhase.CANDIDATE_FOUND, "candidate-found:ocr:${match.keyword}")) return
             Log.i(
                 TAG,
@@ -1046,22 +1020,30 @@ class AdSkipAccessibilityService : AccessibilityService() {
         attempt: Int,
     ) {
         if (session.consumed || session.scanExpired) return
-        trace(session, "click attempt=$attempt dispatched; verification scheduled")
+        if (attempt >= MAX_CLICK_ATTEMPTS) {
+            trace(session, "rapid recognition limit reached after click=$attempt keyword=${proof.keyword}")
+            recordSkip(
+                token = session.token,
+                keyword = proof.keyword,
+                source = "${proof.source}:max-clicks:$attempt",
+            )
+            return
+        }
+
+        val anchor = session.firstRecognitionAt.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val targetAt = anchor + attempt * RAPID_RECHECK_INTERVAL_MS
+        val delayMs = (targetAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        trace(
+            session,
+            "click attempt=$attempt dispatched; next recognition in ${delayMs}ms " +
+                "at anchor+${attempt * RAPID_RECHECK_INTERVAL_MS}ms",
+        )
         publishSessionDebug(session, "click-verification-scheduled:$attempt")
         handler.postDelayed({
             val current = currentSession?.takeIf { it.token == session.token } ?: return@postDelayed
             if (current.consumed || current.scanExpired) return@postDelayed
-            if (attempt >= MAX_CLICK_ATTEMPTS) {
-                trace(current, "rapid recognition limit reached after click=$attempt keyword=${proof.keyword}")
-                recordSkip(
-                    token = current.token,
-                    keyword = proof.keyword,
-                    source = "${proof.source}:max-clicks:$attempt",
-                )
-                return@postDelayed
-            }
             verifyClickResult(current, proof, attempt)
-        }, CLICK_VERIFY_DELAY_MS)
+        }, delayMs)
     }
 
     private fun verifyClickResult(
@@ -1273,6 +1255,9 @@ class AdSkipAccessibilityService : AccessibilityService() {
         if (!transitionTo(session, SessionPhase.CLICKING, "click-safety-passed")) return false
         session.clickClaimed = true
         session.clickAttempts += 1
+        if (session.firstRecognitionAt == 0L) {
+            session.firstRecognitionAt = SystemClock.uptimeMillis()
+        }
         logSessionState(session, "tap-claimed")
         return true
     }
@@ -1438,10 +1423,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         var lastOcrAt = 0L
         var lastDiagnosticAt = 0L
         var clickAttempts = 0
-        val clickCandidateGate = ClickCandidateGate(
-            settleMs = CLICK_CANDIDATE_SETTLE_MS,
-            maxDistancePx = CLICK_CANDIDATE_MAX_DISTANCE_PX,
-        )
+        var firstRecognitionAt = 0L
 
         /** 本次启动的关键步骤记录，用于事后诊断 */
         val trace = StringBuilder()
@@ -1514,9 +1496,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         private const val TAP_REPEAT_COUNT = 1
         private const val TAP_REPEAT_INTERVAL_MS = 80L
         private const val TAP_DURATION_MS = 100L
-        private const val CLICK_CANDIDATE_SETTLE_MS = 200L
-        private const val CLICK_CANDIDATE_MAX_DISTANCE_PX = 40f
-        private const val CLICK_VERIFY_DELAY_MS = 200L
+        private const val RAPID_RECHECK_INTERVAL_MS = 200L
         private const val CLICK_VERIFY_MAX_DISTANCE_PX = 100f
         private const val MAX_CLICK_ATTEMPTS = 3
         private const val TAP_DISPATCH_ATTEMPTS = 2
