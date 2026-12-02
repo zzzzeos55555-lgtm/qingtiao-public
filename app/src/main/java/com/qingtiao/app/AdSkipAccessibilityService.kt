@@ -1312,7 +1312,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         // 识别到文字后只点击一次
         private const val TAP_REPEAT_COUNT = 1
         private const val TAP_REPEAT_INTERVAL_MS = 80L
-        private const val TAP_DURATION_MS = 40L
+        private const val TAP_DURATION_MS = 100L
         private const val TAP_DISPATCH_ATTEMPTS = 2
         private const val TAP_RETRY_SCAN_DELAY_MS = 120L
 
@@ -1345,6 +1345,7 @@ class AdSkipAccessibilityService : AccessibilityService() {
         )
     }
 }
+
 
 
 
